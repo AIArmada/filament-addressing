@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace AIArmada\FilamentAddressing\Support;
+namespace AIArmada\FilamentAddressing\Persistence;
 
-use AIArmada\Addressing\Models\AddressArea;
-use AIArmada\Addressing\Models\AddressAreaRole;
-use AIArmada\Addressing\Models\AddressCountry;
-use AIArmada\Addressing\Models\ResolutionGap;
+use AIArmada\Addressing\Features\Geography\Models\AddressArea;
+use AIArmada\Addressing\Features\Geography\Models\AddressCountry;
+use AIArmada\Addressing\Features\ResolutionGaps\Models\ResolutionGap;
+use AIArmada\Addressing\Support\ModelResolver;
 use AIArmada\CommerceSupport\Persistence\OwnerCache;
 use AIArmada\CommerceSupport\Support\Filament\OwnerUiScope;
 use Illuminate\Support\Facades\Cache;
@@ -79,9 +79,9 @@ final class AddressingFilterOptions
     public static function areaRoles(): array
     {
         return Cache::remember(
-            self::key('area-roles', AddressAreaRole::class),
+            self::key('area-roles', ModelResolver::areaRoleClass()),
             self::TTL_SECONDS,
-            static fn (): array => AddressAreaRole::query()
+            static fn (): array => ModelResolver::areaRoleClass()::query()
                 ->distinct()
                 ->orderBy('role')
                 ->pluck('role', 'role')
@@ -93,12 +93,12 @@ final class AddressingFilterOptions
     /** @return array<string, string> */
     public static function gapRoles(): array
     {
-        $gapClass = config('filament-addressing.resources.resolution_gaps.model', ResolutionGap::class);
+        $gapClass = (config('filament-addressing.resources.resolution_gaps.model') ?? ResolutionGap::configuredClass());
         $owner = OwnerUiScope::resolveOwner($gapClass);
 
         return OwnerCache::remember(
             $owner,
-            'filament-addressing.filter-options.gap-roles.' . md5($gapClass),
+            'filament-addressing.filter-options.gap-roles.' . hash('sha256', self::key('gap-roles', $gapClass)),
             self::TTL_SECONDS,
             fn (): array => $gapClass::query()
                 ->forOwner($owner, true)
@@ -149,11 +149,22 @@ final class AddressingFilterOptions
         Cache::forget(self::key('area-types', $areaClass));
         Cache::forget(self::key('area-levels', $areaClass));
         Cache::forget(self::key('area-sources', $areaClass));
-        Cache::forget(self::key('area-roles', AddressAreaRole::class));
+        Cache::forget(self::key('area-roles', ModelResolver::areaRoleClass()));
+    }
+
+    public static function forgetCountryOptions(): void
+    {
+        $countryClass = config('filament-addressing.resources.countries.model', AddressCountry::class);
+
+        Cache::forget(self::key('country-options', $countryClass));
+        Cache::forget(self::key('country-regions', $countryClass));
     }
 
     private static function key(string $name, string $modelClass): string
     {
-        return 'filament-addressing:filter-options:' . $name . ':' . md5($modelClass);
+        $model = new $modelClass;
+        $connection = $model->getConnection();
+
+        return 'filament-addressing:filter-options:' . $name . ':' . hash('sha256', implode('|', [$modelClass, $connection->getName(), $connection->getDatabaseName(), $model->getTable()]));
     }
 }
